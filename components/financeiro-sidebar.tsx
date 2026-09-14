@@ -10,6 +10,7 @@ import {
   BadgeDollarSign,
   BarChart3,
   Building2,
+  Clock,
   FileBarChart,
   Home,
   RefreshCcw,
@@ -34,6 +35,7 @@ export const financeiroNavItems: {
   { href: "/fluxo-de-caixa", label: "Fluxo de Caixa", icon: BarChart3 },
   { href: "/dre", label: "DRE", icon: FileBarChart },
   { href: "/inadimplencia", label: "Inadimplência", icon: AlertTriangle },
+  { href: "/ponto", label: "Ponto (Folha)", icon: Clock },
   { href: "/cadastros", label: "Cadastros", icon: Building2 },
 ]
 
