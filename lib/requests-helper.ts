@@ -15,15 +15,18 @@ export async function makeRequest(
       Cookie: "session=" + session,
     };
 
+    // Sem dados, não manda corpo: o axios enviaria "null", que a API recusa com 400.
+    const body = data ?? undefined;
+
     switch (type) {
       case "GET":
         return await axios.get(url, { headers });
       case "POST":
-        return await axios.post(url, data, { headers });
+        return await axios.post(url, body, { headers });
       case "PUT":
-        return await axios.put(url, data, { headers });
+        return await axios.put(url, body, { headers });
       case "PATCH":
-        return await axios.patch(url, data, { headers });
+        return await axios.patch(url, body, { headers });
       case "DELETE":
         return await axios.delete(url, { headers });
       case "UPLOAD":

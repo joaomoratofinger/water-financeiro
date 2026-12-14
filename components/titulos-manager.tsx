@@ -1,6 +1,6 @@
 "use client"
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react"
+import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
 import { format } from "date-fns"
 import {
   ArrowDownCircle,
@@ -10,6 +10,8 @@ import {
   CircleDollarSign,
   Loader2,
   Plus,
+  RefreshCcw,
+  Send,
   Trash2,
   Wand2,
   XCircle,
@@ -37,6 +39,10 @@ import {
 import { formatCurrency, formatDate } from "@/lib/utils"
 import { useToast } from "@/hooks/use-toast"
 import { useFinanceiroCadastros } from "@/hooks/use-financeiro-cadastros"
+import { useOmieConfig } from "@/hooks/use-omie-config"
+import { OmieClienteCampos } from "@/components/omie-cliente-campos"
+import { documentoValido, erroOmie, mensagemErro, omieFetch } from "@/lib/omie"
+import { gerarParcelas } from "@/lib/parcelas"
 
 type Parcela = {
   id: number
@@ -46,6 +52,9 @@ type Parcela = {
   data_vencimento: string
   data_pagamento: string | null
   status: string
+  omie_codigo: number | null
+  omie_status: string | null
+  omie_erro: string | null
 }
 
 type Titulo = {
@@ -53,6 +62,9 @@ type Titulo = {
   descricao: string
   valor_total: number
   cliente_nome: string | null
+  cliente_documento: string | null
+  cliente_email: string | null
+  omie_empresa: string | null
   fornecedor_id: number | null
   categoria_id: number | null
   centro_custo_id: number | null
@@ -91,26 +103,31 @@ const PARCELA_STATUS_VARIANT: Record<string, "default" | "secondary" | "destruct
   cancelado: "destructive",
 }
 
-const today = () => format(new Date(), "yyyy-MM-dd")
-
-function gerarParcelas(valorTotal: number, numParcelas: number, primeiraData: string, intervaloDias: number) {
-  if (!valorTotal || !numParcelas || !primeiraData) return []
-  const valorParcela = Math.floor((valorTotal / numParcelas) * 100) / 100
-  const linhas: { valor: string; data_vencimento: string }[] = []
-  let acumulado = 0
-  const base = new Date(`${primeiraData}T00:00:00`)
-  for (let i = 0; i < numParcelas; i++) {
-    const isLast = i === numParcelas - 1
-    const valor = isLast ? Number((valorTotal - acumulado).toFixed(2)) : valorParcela
-    acumulado += valorParcela
-    const data = new Date(base)
-    data.setDate(data.getDate() + intervaloDias * i)
-    linhas.push({ valor: valor.toFixed(2), data_vencimento: format(data, "yyyy-MM-dd") })
-  }
-  return linhas
+const OMIE_STATUS: Record<string, { label: string; variant: "default" | "secondary" | "destructive" | "outline" }> = {
+  pendente: { label: "Pendente", variant: "outline" },
+  enviado: { label: "Enviado", variant: "secondary" },
+  erro: { label: "Erro", variant: "destructive" },
+  cancelado: { label: "Cancelado", variant: "outline" },
+  erro_cancelamento: { label: "Erro ao cancelar", variant: "destructive" },
 }
 
-export function TitulosManager({ tipo }: { tipo: "pagar" | "receber" }) {
+function OmieStatus({ status }: { status: string | null }) {
+  if (!status) return <span className="text-muted-foreground">Não enviado</span>
+  const item = OMIE_STATUS[status]
+  return <Badge variant={item?.variant ?? "outline"}>{item?.label ?? status}</Badge>
+}
+
+/** O pior status entre as parcelas, que é o que pede ação. */
+function omieStatusTitulo(parcelas: Parcela[]) {
+  const ordem = ["erro_cancelamento", "erro", "pendente"]
+  const pior = ordem.find((s) => parcelas.some((p) => p.omie_status === s))
+  if (pior) return pior
+  return parcelas.find((p) => p.omie_status)?.omie_status ?? null
+}
+
+const today = () => format(new Date(), "yyyy-MM-dd")
+
+export function TitulosManager({ tipo, abas }: { tipo: "pagar" | "receber"; abas?: ReactNode }) {
   const { toast } = useToast()
   const [titulos, setTitulos] = useState<Titulo[]>([])
   const [loading, setLoading] = useState(true)
@@ -118,6 +135,8 @@ export function TitulosManager({ tipo }: { tipo: "pagar" | "receber" }) {
   const [expanded, setExpanded] = useState<Set<number>>(new Set())
 
   const { categorias, centrosCusto, contasBancarias, fornecedores } = useFinanceiroCadastros()
+  const { empresas, erro: erroConfigOmie } = useOmieConfig()
+  const usaOmie = tipo === "receber" && empresas.length > 0
 
   const [createOpen, setCreateOpen] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -125,6 +144,9 @@ export function TitulosManager({ tipo }: { tipo: "pagar" | "receber" }) {
     descricao: "",
     valor_total: "",
     cliente_nome: "",
+    cliente_documento: "",
+    cliente_email: "",
+    omie_empresa: "",
     fornecedor_id: "",
     categoria_id: "",
     centro_custo_id: "",
@@ -151,6 +173,11 @@ export function TitulosManager({ tipo }: { tipo: "pagar" | "receber" }) {
   })
 
   const [cancelandoId, setCancelandoId] = useState<number | null>(null)
+
+  const [envioTarget, setEnvioTarget] = useState<Titulo | null>(null)
+  const [envioForm, setEnvioForm] = useState({ cliente_documento: "", cliente_email: "", omie_empresa: "" })
+  const [enviando, setEnviando] = useState(false)
+  const [reprocessando, setReprocessando] = useState(false)
 
   const icon = tipo === "pagar" ? <ArrowUpCircle className="h-6 w-6 text-red-600 shrink-0" /> : <ArrowDownCircle className="h-6 w-6 text-emerald-600 shrink-0" />
   const titulo = tipo === "pagar" ? "Contas a Pagar" : "Contas a Receber"
@@ -195,6 +222,9 @@ export function TitulosManager({ tipo }: { tipo: "pagar" | "receber" }) {
       descricao: "",
       valor_total: "",
       cliente_nome: "",
+      cliente_documento: "",
+      cliente_email: "",
+      omie_empresa: "",
       fornecedor_id: "",
       categoria_id: "",
       centro_custo_id: "",
@@ -249,6 +279,10 @@ export function TitulosManager({ tipo }: { tipo: "pagar" | "receber" }) {
       toast({ title: "Informe um valor total válido", variant: "destructive" })
       return
     }
+    if (tipo === "receber" && !documentoValido(form.cliente_documento)) {
+      toast({ title: "CPF/CNPJ inválido", description: "Informe 11 ou 14 dígitos.", variant: "destructive" })
+      return
+    }
     if (parcelasForm.some((p) => !p.valor || !p.data_vencimento)) {
       toast({ title: "Preencha valor e vencimento de todas as parcelas", variant: "destructive" })
       return
@@ -267,6 +301,9 @@ export function TitulosManager({ tipo }: { tipo: "pagar" | "receber" }) {
       descricao: form.descricao,
       valor_total: valorTotal,
       cliente_nome: tipo === "receber" ? form.cliente_nome || undefined : undefined,
+      cliente_documento: tipo === "receber" ? form.cliente_documento || undefined : undefined,
+      cliente_email: tipo === "receber" ? form.cliente_email || undefined : undefined,
+      omie_empresa: tipo === "receber" ? form.omie_empresa || undefined : undefined,
       fornecedor_id: tipo === "pagar" && form.fornecedor_id ? Number(form.fornecedor_id) : undefined,
       categoria_id: form.categoria_id ? Number(form.categoria_id) : undefined,
       centro_custo_id: form.centro_custo_id ? Number(form.centro_custo_id) : undefined,
@@ -285,7 +322,12 @@ export function TitulosManager({ tipo }: { tipo: "pagar" | "receber" }) {
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.message ?? "Erro ao criar título")
-      toast({ title: "Título criado" })
+      const falhaOmie = erroOmie(data)
+      toast(
+        falhaOmie
+          ? { title: "Título criado, mas não foi para o Omie", description: falhaOmie, variant: "destructive" }
+          : { title: usaOmie ? "Título criado e enviado ao Omie" : "Título criado" },
+      )
       setCreateOpen(false)
       load()
     } catch (e) {
@@ -361,11 +403,18 @@ export function TitulosManager({ tipo }: { tipo: "pagar" | "receber" }) {
     setCancelandoId(t.id)
     try {
       const res = await fetch(`/api/financeiro/titulos/${t.id}/cancelar`, { method: "PATCH" })
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}))
-        throw new Error(data.message ?? "Erro ao cancelar título")
-      }
-      toast({ title: "Título cancelado" })
+      const data = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(data?.message ?? "Erro ao cancelar título")
+      const falhaOmie = data?.parcelas?.some((p: Parcela) => p.omie_status === "erro_cancelamento")
+      toast(
+        falhaOmie
+          ? {
+              title: "Título cancelado aqui, mas não no Omie",
+              description: erroOmie(data) ?? undefined,
+              variant: "destructive",
+            }
+          : { title: "Título cancelado" },
+      )
       load()
     } catch (e) {
       toast({
@@ -375,6 +424,63 @@ export function TitulosManager({ tipo }: { tipo: "pagar" | "receber" }) {
       })
     } finally {
       setCancelandoId(null)
+    }
+  }
+
+  const openEnvio = (t: Titulo) => {
+    setEnvioTarget(t)
+    setEnvioForm({
+      cliente_documento: t.cliente_documento ?? "",
+      cliente_email: t.cliente_email ?? "",
+      omie_empresa: t.omie_empresa ?? "",
+    })
+  }
+
+  const handleEnviar = async () => {
+    if (!envioTarget) return
+    if (!envioForm.cliente_documento.trim() || !documentoValido(envioForm.cliente_documento)) {
+      toast({ title: "CPF/CNPJ inválido", description: "Informe 11 ou 14 dígitos.", variant: "destructive" })
+      return
+    }
+    setEnviando(true)
+    try {
+      const falha = erroOmie(await omieFetch<Titulo>(`titulos/${envioTarget.id}/enviar`, "POST", envioForm))
+      if (falha) {
+        toast({ title: "O Omie não aceitou o título", description: falha, variant: "destructive" })
+      } else {
+        toast({ title: "Título enviado ao Omie" })
+        setEnvioTarget(null)
+      }
+      load()
+    } catch (e) {
+      toast({ title: "Erro ao enviar ao Omie", description: mensagemErro(e), variant: "destructive" })
+    } finally {
+      setEnviando(false)
+    }
+  }
+
+  const comPendencia = usaOmie
+    ? titulos.filter((t) => ["erro", "erro_cancelamento", "pendente"].includes(omieStatusTitulo(t.parcelas) ?? "")).length
+    : 0
+
+  const handleReprocessar = async () => {
+    setReprocessando(true)
+    try {
+      const r = await omieFetch<{ parcelas_com_erro: number }>("titulos/reprocessar", "POST")
+      toast(
+        r.parcelas_com_erro > 0
+          ? {
+              title: `${r.parcelas_com_erro} parcela${r.parcelas_com_erro > 1 ? "s" : ""} ainda com erro`,
+              description: "Abra o título para ver o motivo.",
+              variant: "destructive",
+            }
+          : { title: "Tudo enviado ao Omie" },
+      )
+    } catch (e) {
+      toast({ title: "Erro ao reenviar ao Omie", description: mensagemErro(e), variant: "destructive" })
+    } finally {
+      setReprocessando(false)
+      load()
     }
   }
 
@@ -392,6 +498,28 @@ export function TitulosManager({ tipo }: { tipo: "pagar" | "receber" }) {
       </div>
 
       <div className="page-detail-content">
+        {abas}
+
+        {tipo === "receber" && erroConfigOmie && (
+          <p className="mb-4 text-sm text-destructive">Não foi possível ler a situação do Omie: {erroConfigOmie}</p>
+        )}
+
+        {comPendencia > 0 && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3">
+            <p className="text-sm">
+              {comPendencia} título{comPendencia > 1 ? "s" : ""} com pendência no Omie
+            </p>
+            <Button size="sm" variant="outline" onClick={handleReprocessar} disabled={reprocessando}>
+              {reprocessando ? (
+                <Loader2 className="h-3 w-3 mr-2 animate-spin" />
+              ) : (
+                <RefreshCcw className="h-3 w-3 mr-2" />
+              )}
+              Tentar novamente
+            </Button>
+          </div>
+        )}
+
         {error && (
           <div className="mb-4 rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3">
             <p className="text-sm text-destructive">{error}</p>
@@ -422,13 +550,14 @@ export function TitulosManager({ tipo }: { tipo: "pagar" | "receber" }) {
                       <th className="pb-2 pr-4 font-medium">Parcelas</th>
                       <th className="pb-2 pr-4 font-medium">Competência</th>
                       <th className="pb-2 pr-4 font-medium">Status</th>
+                      {usaOmie && <th className="pb-2 pr-4 font-medium">Omie</th>}
                       <th className="pb-2 font-medium">Ações</th>
                     </tr>
                   </thead>
                   <tbody>
                     {titulos.length === 0 ? (
                       <tr>
-                        <td colSpan={8} className="py-8 text-center text-muted-foreground">
+                        <td colSpan={usaOmie ? 9 : 8} className="py-8 text-center text-muted-foreground">
                           Nenhum título {tipo === "pagar" ? "a pagar" : "a receber"} cadastrado
                         </td>
                       </tr>
@@ -460,7 +589,18 @@ export function TitulosManager({ tipo }: { tipo: "pagar" | "receber" }) {
                                   {TITULO_STATUS_LABEL[t.status] ?? t.status}
                                 </Badge>
                               </td>
+                              {usaOmie && (
+                                <td className="py-3 pr-4">
+                                  <OmieStatus status={omieStatusTitulo(t.parcelas)} />
+                                </td>
+                              )}
                               <td className="py-3">
+                                {usaOmie && t.status !== "cancelado" && t.parcelas.some((p) => !p.omie_codigo) && (
+                                  <Button size="sm" variant="ghost" onClick={() => openEnvio(t)}>
+                                    <Send className="h-3 w-3 mr-1" />
+                                    Enviar ao Omie
+                                  </Button>
+                                )}
                                 {t.status !== "cancelado" && t.status !== "quitado" && (
                                   <Button
                                     size="sm"
@@ -481,7 +621,7 @@ export function TitulosManager({ tipo }: { tipo: "pagar" | "receber" }) {
                             {isOpen && (
                               <tr className="border-b last:border-0 bg-muted/20">
                                 <td />
-                                <td colSpan={7} className="py-3 pr-4">
+                                <td colSpan={usaOmie ? 8 : 7} className="py-3 pr-4">
                                   <div className="rounded-md border bg-background">
                                     <table className="w-full text-xs">
                                       <thead>
@@ -491,6 +631,7 @@ export function TitulosManager({ tipo }: { tipo: "pagar" | "receber" }) {
                                           <th className="p-2 font-medium">Valor</th>
                                           <th className="p-2 font-medium">Pago</th>
                                           <th className="p-2 font-medium">Status</th>
+                                          {usaOmie && <th className="p-2 font-medium">Omie</th>}
                                           <th className="p-2 font-medium">Ação</th>
                                         </tr>
                                       </thead>
@@ -508,6 +649,14 @@ export function TitulosManager({ tipo }: { tipo: "pagar" | "receber" }) {
                                                   {PARCELA_STATUS_LABEL[p.status] ?? p.status}
                                                 </Badge>
                                               </td>
+                                              {usaOmie && (
+                                                <td className="p-2">
+                                                  <OmieStatus status={p.omie_status} />
+                                                  {p.omie_erro && (
+                                                    <div className="mt-1 max-w-xs text-destructive">{p.omie_erro}</div>
+                                                  )}
+                                                </td>
+                                              )}
                                               <td className="p-2">
                                                 {(p.status === "pendente" || p.status === "parcial" || p.status === "atrasado") && (
                                                   <Button size="sm" variant="outline" onClick={() => openBaixa(t, p)}>
@@ -597,13 +746,20 @@ export function TitulosManager({ tipo }: { tipo: "pagar" | "receber" }) {
                 </Select>
               </div>
             ) : (
-              <div className="space-y-1">
-                <Label htmlFor="cliente_nome">Cliente</Label>
-                <Input
-                  id="cliente_nome"
-                  value={form.cliente_nome}
-                  onChange={(e) => setForm((f) => ({ ...f, cliente_nome: e.target.value }))}
-                  placeholder="Nome do cliente"
+              <div className="space-y-4">
+                <div className="space-y-1">
+                  <Label htmlFor="cliente_nome">Cliente</Label>
+                  <Input
+                    id="cliente_nome"
+                    value={form.cliente_nome}
+                    onChange={(e) => setForm((f) => ({ ...f, cliente_nome: e.target.value }))}
+                    placeholder="Nome do cliente"
+                  />
+                </div>
+                <OmieClienteCampos
+                  valor={form}
+                  onChange={(mudanca) => setForm((f) => ({ ...f, ...mudanca }))}
+                  empresas={empresas}
                 />
               </div>
             )}
@@ -769,6 +925,35 @@ export function TitulosManager({ tipo }: { tipo: "pagar" | "receber" }) {
             <Button onClick={handleCreate} disabled={saving}>
               {saving && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
               Salvar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Dialog: enviar ao Omie */}
+      <Dialog open={!!envioTarget} onOpenChange={(open) => !open && !enviando && setEnvioTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Enviar ao Omie — {envioTarget?.descricao}</DialogTitle>
+          </DialogHeader>
+          {envioTarget && (
+            <div className="space-y-4">
+              {erroOmie(envioTarget) && <p className="text-sm text-destructive">{erroOmie(envioTarget)}</p>}
+              <OmieClienteCampos
+                valor={envioForm}
+                onChange={(mudanca) => setEnvioForm((f) => ({ ...f, ...mudanca }))}
+                empresas={empresas}
+                empresaTravada={envioTarget.parcelas.some((p) => p.omie_codigo)}
+              />
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEnvioTarget(null)} disabled={enviando}>
+              Cancelar
+            </Button>
+            <Button onClick={handleEnviar} disabled={enviando}>
+              {enviando && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
+              Enviar
             </Button>
           </DialogFooter>
         </DialogContent>

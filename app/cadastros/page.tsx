@@ -25,6 +25,11 @@ const items = [
     title: "Fornecedores",
     description: "Cadastro de fornecedores para contas a pagar",
   },
+  {
+    href: "/cadastros/omie",
+    title: "Integração Omie",
+    description: "Correspondência de contas e categorias com o Omie",
+  },
 ]
 
 export default function CadastrosPage() {

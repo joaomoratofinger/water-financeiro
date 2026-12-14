@@ -27,6 +27,7 @@ import {
 import { formatCurrency, formatDate } from "@/lib/utils"
 import { useToast } from "@/hooks/use-toast"
 import { useFinanceiroCadastros } from "@/hooks/use-financeiro-cadastros"
+import { documentoValido } from "@/lib/omie"
 
 type Recorrencia = {
   id: number
@@ -34,6 +35,7 @@ type Recorrencia = {
   descricao: string
   valor: number
   cliente_nome: string | null
+  cliente_documento: string | null
   fornecedor_id: number | null
   categoria_id: number | null
   centro_custo_id: number | null
@@ -56,6 +58,7 @@ const emptyForm = () => ({
   descricao: "",
   valor: "",
   cliente_nome: "",
+  cliente_documento: "",
   fornecedor_id: "",
   categoria_id: "",
   centro_custo_id: "",
@@ -122,6 +125,7 @@ export function RecorrenciasManager() {
       descricao: item.descricao,
       valor: String(item.valor),
       cliente_nome: item.cliente_nome ?? "",
+      cliente_documento: item.cliente_documento ?? "",
       fornecedor_id: item.fornecedor_id ? String(item.fornecedor_id) : "",
       categoria_id: item.categoria_id ? String(item.categoria_id) : "",
       centro_custo_id: item.centro_custo_id ? String(item.centro_custo_id) : "",
@@ -155,11 +159,17 @@ export function RecorrenciasManager() {
       return
     }
 
+    if (form.tipo === "receber" && !documentoValido(form.cliente_documento)) {
+      toast({ title: "CPF/CNPJ inválido", description: "Informe 11 ou 14 dígitos.", variant: "destructive" })
+      return
+    }
+
     const payload = {
       tipo: form.tipo,
       descricao: form.descricao,
       valor,
       cliente_nome: form.tipo === "receber" ? form.cliente_nome || undefined : undefined,
+      cliente_documento: form.tipo === "receber" ? form.cliente_documento : undefined,
       fornecedor_id: form.tipo === "pagar" && form.fornecedor_id ? Number(form.fornecedor_id) : undefined,
       categoria_id: form.categoria_id ? Number(form.categoria_id) : undefined,
       centro_custo_id: form.centro_custo_id ? Number(form.centro_custo_id) : undefined,
@@ -435,14 +445,25 @@ export function RecorrenciasManager() {
                 </Select>
               </div>
             ) : (
-              <div className="space-y-1">
-                <Label htmlFor="cliente_nome">Cliente</Label>
-                <Input
-                  id="cliente_nome"
-                  value={form.cliente_nome}
-                  onChange={(e) => setForm((f) => ({ ...f, cliente_nome: e.target.value }))}
-                  placeholder="Nome do cliente"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1">
+                  <Label htmlFor="cliente_nome">Cliente</Label>
+                  <Input
+                    id="cliente_nome"
+                    value={form.cliente_nome}
+                    onChange={(e) => setForm((f) => ({ ...f, cliente_nome: e.target.value }))}
+                    placeholder="Nome do cliente"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="cliente_documento">CPF/CNPJ do cliente</Label>
+                  <Input
+                    id="cliente_documento"
+                    value={form.cliente_documento}
+                    onChange={(e) => setForm((f) => ({ ...f, cliente_documento: e.target.value }))}
+                    placeholder="Obrigatório para o Omie"
+                  />
+                </div>
               </div>
             )}
 

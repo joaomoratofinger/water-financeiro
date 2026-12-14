@@ -1,11 +1,32 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
+import { format } from "date-fns"
 import { CheckCircle, Loader2, ShoppingBag } from "lucide-react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { formatCurrency, formatDate } from "@/lib/utils"
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { NativeSelect } from "@/components/ui/native-select"
+import { OmieClienteCampos } from "@/components/omie-cliente-campos"
+import { useFinanceiroCadastros } from "@/hooks/use-financeiro-cadastros"
+import { useOmieConfig } from "@/hooks/use-omie-config"
 import { useToast } from "@/hooks/use-toast"
+import { documentoValido, erroOmie } from "@/lib/omie"
+import { gerarParcelas } from "@/lib/parcelas"
+
+const formInicial = () => ({
+  cliente_documento: "",
+  cliente_email: "",
+  omie_empresa: "",
+  conta_bancaria_id: "",
+  categoria_id: "",
+  num_parcelas: "1",
+  primeiro_vencimento: format(new Date(), "yyyy-MM-dd"),
+  intervalo_dias: "30",
+})
 
 function toDate(timestamp: any): Date | null {
   const seconds = timestamp?._seconds ?? timestamp?.seconds
@@ -23,6 +44,10 @@ export default function VendasPage() {
   const [loading, setLoading] = useState(true)
   const [importing, setImporting] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [alvo, setAlvo] = useState<any | null>(null)
+  const [form, setForm] = useState(formInicial())
+  const { categorias, contasBancarias } = useFinanceiroCadastros()
+  const { empresas } = useOmieConfig()
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -40,7 +65,29 @@ export default function VendasPage() {
 
   useEffect(() => { load() }, [load])
 
+  const abrirImportacao = (venda: any) => {
+    const cliente = venda.client_data?.client
+    setForm({
+      ...formInicial(),
+      cliente_documento: String(cliente?.document ?? ""),
+      cliente_email: String(cliente?.email ?? ""),
+    })
+    setAlvo(venda)
+  }
+
+  const valorAlvo = Number(alvo?.paymentInfo?.total_value || 0)
+  const parcelas = gerarParcelas(
+    valorAlvo,
+    Math.min(Math.max(Math.trunc(Number(form.num_parcelas)) || 0, 0), 120),
+    form.primeiro_vencimento,
+    Number(form.intervalo_dias) || 0,
+  )
+
   const importar = async (venda: any) => {
+    if (!documentoValido(form.cliente_documento)) {
+      toast({ title: "CPF/CNPJ inválido", description: "Informe 11 ou 14 dígitos.", variant: "destructive" })
+      return
+    }
     setImporting(venda.id)
     try {
       const valorTotal = Number(venda.paymentInfo?.total_value || 0)
@@ -57,16 +104,29 @@ export default function VendasPage() {
           descricao: `${proposalTitle(venda)}${clienteNome ? ` — ${clienteNome}` : ""}`,
           valor_total: valorTotal,
           data_competencia: (aprovadoEm ?? new Date()).toISOString().slice(0, 10),
-          parcelas: [
-            { valor: valorTotal, data_vencimento: new Date().toISOString().slice(0, 10) },
-          ],
+          cliente_documento: form.cliente_documento || undefined,
+          cliente_email: form.cliente_email || undefined,
+          omie_empresa: form.omie_empresa || undefined,
+          conta_bancaria_id: form.conta_bancaria_id ? Number(form.conta_bancaria_id) : undefined,
+          categoria_id: form.categoria_id ? Number(form.categoria_id) : undefined,
+          parcelas: parcelas.map((p) => ({ valor: Number(p.valor), data_vencimento: p.data_vencimento })),
         }),
       })
       if (!res.ok) {
         const err = await res.json()
         throw new Error(err.message ?? "Erro ao importar")
       }
-      toast({ title: "Venda importada com sucesso!" })
+      const falhaOmie = erroOmie(await res.json())
+      toast(
+        falhaOmie
+          ? {
+              title: "Venda importada, mas não foi para o Omie",
+              description: `${falhaOmie} Corrija em Contas a Receber.`,
+              variant: "destructive",
+            }
+          : { title: "Venda importada com sucesso!" },
+      )
+      setAlvo(null)
       load()
     } catch (e) {
       toast({
@@ -131,7 +191,7 @@ export default function VendasPage() {
                   </div>
                   <Button
                     size="sm"
-                    onClick={() => importar(v)}
+                    onClick={() => abrirImportacao(v)}
                     disabled={importing === v.id}
                   >
                     {importing === v.id ? (
@@ -146,6 +206,108 @@ export default function VendasPage() {
           </div>
         )}
       </div>
+
+      <Dialog open={!!alvo} onOpenChange={(open) => !open && !importing && setAlvo(null)}>
+        <DialogContent className="max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>
+              Importar {alvo ? proposalTitle(alvo) : ""} — {formatCurrency(valorAlvo)}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              {alvo?.client_data?.client?.full_name ?? "Cliente não informado"}
+            </p>
+            <OmieClienteCampos
+              valor={form}
+              onChange={(mudanca) => setForm((f) => ({ ...f, ...mudanca }))}
+              empresas={empresas}
+            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1">
+                <Label htmlFor="conta_bancaria">Conta bancária</Label>
+                <NativeSelect
+                  id="conta_bancaria"
+                  value={form.conta_bancaria_id}
+                  onChange={(e) => setForm((f) => ({ ...f, conta_bancaria_id: e.target.value }))}
+                >
+                  <option value="">Não definida</option>
+                  {contasBancarias.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.nome}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="categoria">Categoria</Label>
+                <NativeSelect
+                  id="categoria"
+                  value={form.categoria_id}
+                  onChange={(e) => setForm((f) => ({ ...f, categoria_id: e.target.value }))}
+                >
+                  <option value="">Não definida</option>
+                  {categorias
+                    .filter((c) => c.tipo === "receita")
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.nome}
+                      </option>
+                    ))}
+                </NativeSelect>
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-4">
+              <div className="space-y-1">
+                <Label htmlFor="num_parcelas">Parcelas</Label>
+                <Input
+                  id="num_parcelas"
+                  type="number"
+                  min={1}
+                  max={120}
+                  value={form.num_parcelas}
+                  onChange={(e) => setForm((f) => ({ ...f, num_parcelas: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="primeiro_vencimento">1º vencimento</Label>
+                <Input
+                  id="primeiro_vencimento"
+                  type="date"
+                  value={form.primeiro_vencimento}
+                  onChange={(e) => setForm((f) => ({ ...f, primeiro_vencimento: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="intervalo_dias">Intervalo (dias)</Label>
+                <Input
+                  id="intervalo_dias"
+                  type="number"
+                  min={0}
+                  value={form.intervalo_dias}
+                  onChange={(e) => setForm((f) => ({ ...f, intervalo_dias: e.target.value }))}
+                />
+              </div>
+            </div>
+            <ul className="text-xs text-muted-foreground space-y-0.5">
+              {parcelas.map((p, i) => (
+                <li key={i}>
+                  {i + 1}ª: {formatCurrency(p.valor)} em {formatDate(p.data_vencimento)}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setAlvo(null)} disabled={!!importing}>
+              Cancelar
+            </Button>
+            <Button onClick={() => importar(alvo)} disabled={!!importing || parcelas.length === 0}>
+              {importing && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
+              Importar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
