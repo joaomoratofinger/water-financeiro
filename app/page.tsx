@@ -11,6 +11,7 @@ import {
 } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { formatCurrency } from "@/lib/utils"
+import { format } from "date-fns"
 import { Button } from "@/components/ui/button"
 
 type DashboardData = {
@@ -19,6 +20,7 @@ type DashboardData = {
   saldoRealizado: number
   titulosAReceber: number
   titulosAPagar: number
+  aPagarAtualizadoEm?: string | null
 }
 
 export default function FinanceiroDashboard() {
@@ -95,7 +97,10 @@ export default function FinanceiroDashboard() {
                   {formatCurrency(data.totalAPagar)}
                 </div>
                 <p className="text-xs text-muted-foreground mt-1">
-                  {data.titulosAPagar} título{data.titulosAPagar !== 1 ? "s" : ""} em aberto
+                  {data.titulosAPagar} conta{data.titulosAPagar !== 1 ? "s" : ""} em aberto no Omie
+                  {data.aPagarAtualizadoEm
+                    ? ` · lido em ${format(new Date(data.aPagarAtualizadoEm), "dd/MM 'às' HH:mm")}`
+                    : " · ainda não lido"}
                 </p>
               </CardContent>
             </Card>

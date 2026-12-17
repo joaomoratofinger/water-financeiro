@@ -7,15 +7,14 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { formatCurrency, formatDate } from "@/lib/utils"
 import { AGING_BUCKET_LABEL, AGING_BUCKET_ORDER } from "@/lib/financeiro-labels"
-import { useFinanceiroCadastros } from "@/hooks/use-financeiro-cadastros"
 
 type AgingItem = {
   parcela_id: number
-  titulo_id: number
+  titulo_id: number | null
   descricao: string
   cliente_nome: string | null
-  fornecedor_id: number | null
-  numero: number
+  fornecedor_nome?: string | null
+  numero: number | string | null
   valor_pendente: number
   data_vencimento: string
   dias_atraso: number
@@ -87,7 +86,7 @@ function AgingSection({
               <tbody>
                 {itens.map((item) => (
                   <tr key={item.parcela_id} className="border-b last:border-0 hover:bg-muted/30">
-                    <td className="py-2 pr-4">{item.descricao} <span className="text-muted-foreground">#{item.numero}</span></td>
+                    <td className="py-2 pr-4">{item.descricao} {item.numero && <span className="text-muted-foreground">#{item.numero}</span>}</td>
                     <td className="py-2 pr-4 text-muted-foreground">{nomeParte(item)}</td>
                     <td className="py-2 pr-4 text-muted-foreground">{formatDate(item.data_vencimento)}</td>
                     <td className="py-2 pr-4 text-muted-foreground">
@@ -111,7 +110,6 @@ function AgingSection({
 }
 
 export default function InadimplenciaPage() {
-  const { fornecedores } = useFinanceiroCadastros()
   const [data, setData] = useState<Inadimplencia | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -133,8 +131,6 @@ export default function InadimplenciaPage() {
   useEffect(() => {
     load()
   }, [load])
-
-  const nomeFornecedor = (id: number | null) => fornecedores.find((f) => f.id === id)?.nome ?? "-"
 
   return (
     <div className="flex flex-col h-full">
@@ -168,9 +164,9 @@ export default function InadimplenciaPage() {
               nomeParte={(item) => item.cliente_nome ?? "-"}
             />
             <AgingSection
-              title="A Pagar"
+              title="A Pagar (Omie)"
               group={data?.pagar}
-              nomeParte={(item) => nomeFornecedor(item.fornecedor_id)}
+              nomeParte={(item) => item.fornecedor_nome ?? "-"}
             />
           </>
         )}

@@ -57,6 +57,10 @@ export default function DrePage() {
         <p className="text-sm text-muted-foreground mt-1">
           Baseado na data de competência dos títulos, agrupado pelo Grupo DRE de cada categoria.
         </p>
+        <p className="text-sm text-amber-700 mt-1">
+          Atenção: as despesas lançadas no Omie ainda não entram neste relatório, então o resultado pode estar maior que o
+          real.
+        </p>
       </div>
 
       <div className="page-detail-content space-y-6">

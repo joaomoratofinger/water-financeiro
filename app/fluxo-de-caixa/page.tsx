@@ -140,7 +140,7 @@ export default function FluxoCaixaPage() {
                 {formatCurrency(saldoRealizado + saldoPrevisto)}
               </p>
               <p className="text-xs text-muted-foreground mt-1">
-                {formatCurrency(totalEntradasPrevistas)} a receber — {formatCurrency(totalSaidasPrevistas)} a pagar (títulos em aberto)
+                {formatCurrency(totalEntradasPrevistas)} a receber — {formatCurrency(totalSaidasPrevistas)} a pagar no Omie (em aberto)
               </p>
             </CardContent>
           </Card>
@@ -155,7 +155,7 @@ export default function FluxoCaixaPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Previsto — títulos em aberto por vencimento</CardTitle>
+            <CardTitle className="text-base">Previsto — a receber e contas a pagar do Omie em aberto, por vencimento</CardTitle>
           </CardHeader>
           <CardContent>
             <FluxoTable itens={itensPrevistos} loading={loading} emptyMessage="Nenhum título em aberto vencendo no período." />

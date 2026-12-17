@@ -1,6 +1,6 @@
 "use client"
 
-import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react"
 import { format } from "date-fns"
 import {
   ArrowDownCircle,
@@ -127,7 +127,7 @@ function omieStatusTitulo(parcelas: Parcela[]) {
 
 const today = () => format(new Date(), "yyyy-MM-dd")
 
-export function TitulosManager({ tipo, abas }: { tipo: "pagar" | "receber"; abas?: ReactNode }) {
+export function TitulosManager({ tipo }: { tipo: "pagar" | "receber" }) {
   const { toast } = useToast()
   const [titulos, setTitulos] = useState<Titulo[]>([])
   const [loading, setLoading] = useState(true)
@@ -498,7 +498,6 @@ export function TitulosManager({ tipo, abas }: { tipo: "pagar" | "receber"; abas
       </div>
 
       <div className="page-detail-content">
-        {abas}
 
         {tipo === "receber" && erroConfigOmie && (
           <p className="mb-4 text-sm text-destructive">Não foi possível ler a situação do Omie: {erroConfigOmie}</p>

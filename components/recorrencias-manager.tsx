@@ -54,12 +54,10 @@ const mesAtual = () => format(new Date(), "yyyy-MM")
 const hoje = () => format(new Date(), "yyyy-MM-dd")
 
 const emptyForm = () => ({
-  tipo: "pagar" as "pagar" | "receber",
   descricao: "",
   valor: "",
   cliente_nome: "",
   cliente_documento: "",
-  fornecedor_id: "",
   categoria_id: "",
   centro_custo_id: "",
   conta_bancaria_id: "",
@@ -88,8 +86,8 @@ export function RecorrenciasManager() {
   const [gerando, setGerando] = useState(false)
 
   const categoriasFiltradas = useMemo(
-    () => categorias.filter((c) => c.tipo === (form.tipo === "pagar" ? "despesa" : "receita")),
-    [categorias, form.tipo],
+    () => categorias.filter((c) => c.tipo === "receita"),
+    [categorias],
   )
 
   const load = useCallback(async () => {
@@ -121,12 +119,10 @@ export function RecorrenciasManager() {
   const openEdit = (item: Recorrencia) => {
     setEditing(item)
     setForm({
-      tipo: item.tipo,
       descricao: item.descricao,
       valor: String(item.valor),
       cliente_nome: item.cliente_nome ?? "",
       cliente_documento: item.cliente_documento ?? "",
-      fornecedor_id: item.fornecedor_id ? String(item.fornecedor_id) : "",
       categoria_id: item.categoria_id ? String(item.categoria_id) : "",
       centro_custo_id: item.centro_custo_id ? String(item.centro_custo_id) : "",
       conta_bancaria_id: item.conta_bancaria_id ? String(item.conta_bancaria_id) : "",
@@ -159,18 +155,17 @@ export function RecorrenciasManager() {
       return
     }
 
-    if (form.tipo === "receber" && !documentoValido(form.cliente_documento)) {
+    if (!documentoValido(form.cliente_documento)) {
       toast({ title: "CPF/CNPJ inválido", description: "Informe 11 ou 14 dígitos.", variant: "destructive" })
       return
     }
 
     const payload = {
-      tipo: form.tipo,
+      tipo: "receber",
       descricao: form.descricao,
       valor,
-      cliente_nome: form.tipo === "receber" ? form.cliente_nome || undefined : undefined,
-      cliente_documento: form.tipo === "receber" ? form.cliente_documento : undefined,
-      fornecedor_id: form.tipo === "pagar" && form.fornecedor_id ? Number(form.fornecedor_id) : undefined,
+      cliente_nome: form.cliente_nome || undefined,
+      cliente_documento: form.cliente_documento,
       categoria_id: form.categoria_id ? Number(form.categoria_id) : undefined,
       centro_custo_id: form.centro_custo_id ? Number(form.centro_custo_id) : undefined,
       conta_bancaria_id: form.conta_bancaria_id ? Number(form.conta_bancaria_id) : undefined,
@@ -278,8 +273,8 @@ export function RecorrenciasManager() {
 
       <div className="page-detail-content">
         <p className="text-sm text-muted-foreground mb-4">
-          Cadastre despesas e receitas fixas (aluguel, salários, mensalidades) e gere os títulos do mês com um clique,
-          sem recriar tudo manualmente.
+          Cadastre receitas fixas (mensalidades, contratos) e gere os títulos a receber do mês com um clique. As despesas
+          fixas são cadastradas no Omie.
         </p>
 
         {error && (
@@ -338,13 +333,19 @@ export function RecorrenciasManager() {
                           <td className="py-3 pr-4 text-muted-foreground">{formatDate(item.data_inicio)}</td>
                           <td className="py-3 pr-4 text-muted-foreground">{item.data_fim ? formatDate(item.data_fim) : "-"}</td>
                           <td className="py-3 pr-4">
-                            <Badge variant={item.ativo ? "secondary" : "outline"}>{item.ativo ? "Ativa" : "Inativa"}</Badge>
+                            {item.tipo === "pagar" ? (
+                              <Badge variant="outline">Não gera mais — usar Omie</Badge>
+                            ) : (
+                              <Badge variant={item.ativo ? "secondary" : "outline"}>{item.ativo ? "Ativa" : "Inativa"}</Badge>
+                            )}
                           </td>
                           <td className="py-3">
                             <div className="flex gap-2">
-                              <Button size="sm" variant="outline" onClick={() => openEdit(item)}>
-                                <Pencil className="h-3 w-3" />
-                              </Button>
+                              {item.tipo === "receber" && (
+                                <Button size="sm" variant="outline" onClick={() => openEdit(item)}>
+                                  <Pencil className="h-3 w-3" />
+                                </Button>
+                              )}
                               <Button
                                 size="sm"
                                 variant="ghost"
@@ -378,25 +379,12 @@ export function RecorrenciasManager() {
 
           <div className="space-y-4">
             <div className="space-y-1">
-              <Label>Tipo *</Label>
-              <Select value={form.tipo} onValueChange={(v) => setForm((f) => ({ ...f, tipo: v as "pagar" | "receber" }))}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="pagar">A Pagar</SelectItem>
-                  <SelectItem value="receber">A Receber</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-1">
               <Label htmlFor="descricao">Descrição *</Label>
               <Input
                 id="descricao"
                 value={form.descricao}
                 onChange={(e) => setForm((f) => ({ ...f, descricao: e.target.value }))}
-                placeholder={form.tipo === "pagar" ? "Ex: Aluguel do escritório" : "Ex: Mensalidade de consultoria"}
+                placeholder="Ex: Mensalidade de manutenção"
               />
             </div>
 
@@ -425,47 +413,26 @@ export function RecorrenciasManager() {
               </div>
             </div>
 
-            {form.tipo === "pagar" ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1">
-                <Label>Fornecedor</Label>
-                <Select
-                  value={form.fornecedor_id}
-                  onValueChange={(v) => setForm((f) => ({ ...f, fornecedor_id: v }))}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Selecione um fornecedor" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {fornecedores.map((f) => (
-                      <SelectItem key={f.id} value={String(f.id)}>
-                        {f.nome}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <Label htmlFor="cliente_nome">Cliente</Label>
+                <Input
+                  id="cliente_nome"
+                  value={form.cliente_nome}
+                  onChange={(e) => setForm((f) => ({ ...f, cliente_nome: e.target.value }))}
+                  placeholder="Nome do cliente"
+                />
               </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-1">
-                  <Label htmlFor="cliente_nome">Cliente</Label>
-                  <Input
-                    id="cliente_nome"
-                    value={form.cliente_nome}
-                    onChange={(e) => setForm((f) => ({ ...f, cliente_nome: e.target.value }))}
-                    placeholder="Nome do cliente"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="cliente_documento">CPF/CNPJ do cliente</Label>
-                  <Input
-                    id="cliente_documento"
-                    value={form.cliente_documento}
-                    onChange={(e) => setForm((f) => ({ ...f, cliente_documento: e.target.value }))}
-                    placeholder="Obrigatório para o Omie"
-                  />
-                </div>
+              <div className="space-y-1">
+                <Label htmlFor="cliente_documento">CPF/CNPJ do cliente</Label>
+                <Input
+                  id="cliente_documento"
+                  value={form.cliente_documento}
+                  onChange={(e) => setForm((f) => ({ ...f, cliente_documento: e.target.value }))}
+                  placeholder="Obrigatório para o Omie"
+                />
               </div>
-            )}
+            </div>
 
             <div className="grid grid-cols-3 gap-4">
               <div className="space-y-1">
