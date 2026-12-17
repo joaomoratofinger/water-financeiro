@@ -78,6 +78,8 @@ export function OmieLiberacoes({
   const [sincronizando, setSincronizando] = useState(false)
   const [selecionadas, setSelecionadas] = useState<Set<number>>(new Set())
   const [confirmar, setConfirmar] = useState(false)
+  /** Contas da confirmação aberta: as marcadas ou só a da linha clicada. */
+  const [aConfirmar, setAConfirmar] = useState<Conta[]>([])
   const [dataPagamento, setDataPagamento] = useState(hoje())
   const [observacao, setObservacao] = useState("")
   const [liberando, setLiberando] = useState(false)
@@ -172,7 +174,10 @@ export function OmieLiberacoes({
       return nova
     })
 
-  const abrirConfirmacao = () => {
+  const totalAConfirmar = somar(aConfirmar.map((c) => c.valor_a_pagar))
+
+  const abrirConfirmacao = (contasALiberar: Conta[]) => {
+    setAConfirmar(contasALiberar)
     setDataPagamento(data > hoje() ? data : hoje())
     setObservacao("")
     setConfirmar(true)
@@ -182,15 +187,17 @@ export function OmieLiberacoes({
     setLiberando(true)
     try {
       await omieFetch("liberacoes", "POST", {
-        contas: escolhidas.map((c) => ({ id: c.id, valor: Number(c.valor_a_pagar) })),
+        contas: aConfirmar.map((c) => ({ id: c.id, valor: Number(c.valor_a_pagar) })),
         data_pagamento: dataPagamento,
         observacao: observacao.trim() || undefined,
       })
       toast({
-        title: escolhidas.length > 1 ? `${escolhidas.length} pagamentos liberados` : "Pagamento liberado",
-        description: `${formatCurrency(totalEscolhido)} para ${formatDate(dataPagamento)}`,
+        title: aConfirmar.length > 1 ? `${aConfirmar.length} pagamentos liberados` : "Pagamento liberado",
+        description: `${formatCurrency(totalAConfirmar)} para ${formatDate(dataPagamento)}`,
       })
-      setSelecionadas(new Set())
+      // Mantém marcadas as que não fizeram parte desta liberação
+      const liberadasAgora = new Set(aConfirmar.map((c) => c.id))
+      setSelecionadas((atual) => new Set([...atual].filter((id) => !liberadasAgora.has(id))))
     } catch (e) {
       toast({
         title: "Nenhum pagamento foi liberado",
@@ -342,7 +349,7 @@ export function OmieLiberacoes({
                 Aguardando liberação: {contas.length} (
                 {formatCurrency(somar(contas.map((c) => c.valor_a_pagar)))})
               </CardTitle>
-              <Button onClick={abrirConfirmacao} disabled={escolhidas.length === 0 || carregando}>
+              <Button onClick={() => abrirConfirmacao(escolhidas)} disabled={escolhidas.length === 0 || carregando}>
                 <CheckCircle2 className="h-4 w-4 mr-2" />
                 {escolhidas.length > 0
                   ? `Liberar ${escolhidas.length} (${formatCurrency(totalEscolhido)})`
@@ -368,13 +375,14 @@ export function OmieLiberacoes({
                       <th className="pb-2 pr-4 font-medium">Vencimento</th>
                       <th className="pb-2 pr-4 font-medium">Previsão</th>
                       <th className="pb-2 pr-4 font-medium">Pagamento</th>
-                      <th className="pb-2 font-medium text-right">Valor</th>
+                      <th className="pb-2 pr-4 font-medium text-right">Valor</th>
+                      <th className="pb-2 font-medium" />
                     </tr>
                   </thead>
                   <tbody>
                     {contas.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="py-8 text-center text-muted-foreground">
+                        <td colSpan={7} className="py-8 text-center text-muted-foreground">
                           Nenhuma conta aguardando liberação até {formatDate(ate)}
                         </td>
                       </tr>
@@ -411,8 +419,20 @@ export function OmieLiberacoes({
                           </td>
                           <td className="py-3 pr-4 text-muted-foreground">{formatDate(c.data_previsao)}</td>
                           <td className="py-3 pr-4">{destino(c)}</td>
-                          <td className="py-3 text-right font-medium text-red-600 whitespace-nowrap">
+                          <td className="py-3 pr-4 text-right font-medium text-red-600 whitespace-nowrap">
                             {formatCurrency(c.valor_a_pagar)}
+                          </td>
+                          <td className="py-2 text-right">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              aria-label={`Liberar ${c.fornecedor_nome ?? "conta"}, ${formatCurrency(c.valor_a_pagar)}`}
+                              onClick={() => abrirConfirmacao([c])}
+                              disabled={carregando}
+                            >
+                              <CheckCircle2 className="h-3 w-3 mr-1" />
+                              Liberar
+                            </Button>
                           </td>
                         </tr>
                       ))
@@ -509,11 +529,19 @@ export function OmieLiberacoes({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              Liberar {escolhidas.length} pagamento{escolhidas.length !== 1 ? "s" : ""} —{" "}
-              {formatCurrency(totalEscolhido)}
+              Liberar {aConfirmar.length} pagamento{aConfirmar.length !== 1 ? "s" : ""} —{" "}
+              {formatCurrency(totalAConfirmar)}
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
+            {aConfirmar.length === 1 && (
+              <div className="rounded-md border px-3 py-2 text-sm">
+                {descricaoConta(aConfirmar[0])}
+                <div className="text-xs text-muted-foreground">
+                  Vencimento {formatDate(aConfirmar[0].data_vencimento)}
+                </div>
+              </div>
+            )}
             <p className="text-sm text-muted-foreground">
               A liberação fica registrada em seu nome neste sistema. O pagamento e a baixa continuam sendo
               feitos no Omie.
@@ -541,7 +569,7 @@ export function OmieLiberacoes({
             <Button variant="outline" onClick={() => setConfirmar(false)} disabled={liberando}>
               Cancelar
             </Button>
-            <Button onClick={liberar} disabled={liberando || !dataPagamento || escolhidas.length === 0}>
+            <Button onClick={liberar} disabled={liberando || !dataPagamento || aConfirmar.length === 0}>
               {liberando && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
               Confirmar liberação
             </Button>
