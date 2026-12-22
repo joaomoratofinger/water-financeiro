@@ -174,6 +174,8 @@ export function OmieLiberacoes({
       return nova
     })
 
+  const alternarTodas = () => setSelecionadas(todasMarcadas ? new Set() : new Set(contas.map((c) => c.id)))
+
   const totalAConfirmar = somar(aConfirmar.map((c) => c.valor_a_pagar))
 
   const abrirConfirmacao = (contasALiberar: Conta[]) => {
@@ -253,6 +255,48 @@ export function OmieLiberacoes({
     </>
   )
 
+  const avisoInvalidada = (c: Conta) =>
+    c.liberacao_invalidada && (
+      <p className="mt-1 flex items-start gap-1 text-xs text-amber-700">
+        <AlertTriangle className="h-3 w-3 mt-0.5 shrink-0" />
+        <span>
+          Já tinha sido liberada por {c.liberacao_invalidada.liberado_por_nome} (
+          {formatCurrency(c.liberacao_invalidada.valor)}), mas o valor, o fornecedor ou
+          os dados de pagamento mudaram no Omie. Confira e libere de novo.
+        </span>
+      </p>
+    )
+
+  const botaoLiberar = (c: Conta) => (
+    <Button
+      size="sm"
+      variant="outline"
+      aria-label={`Liberar ${c.fornecedor_nome ?? "conta"}, ${formatCurrency(c.valor_a_pagar)}`}
+      onClick={() => abrirConfirmacao([c])}
+      disabled={carregando}
+    >
+      <CheckCircle2 className="h-3 w-3 mr-1" />
+      Liberar
+    </Button>
+  )
+
+  const botaoDesfazer = (l: Liberacao) =>
+    l.conta.aberta && (
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={() => desfazer(l)}
+        disabled={desfazendo === l.id}
+      >
+        {desfazendo === l.id ? (
+          <Loader2 className="h-3 w-3 mr-1 animate-spin" />
+        ) : (
+          <Undo2 className="h-3 w-3 mr-1" />
+        )}
+        Desfazer
+      </Button>
+    )
+
   const destino = (c: Conta) => (
     <>
       <div>{c.forma_pagamento ? FORMA_LABEL[c.forma_pagamento] ?? c.forma_pagamento : "-"}</div>
@@ -264,13 +308,13 @@ export function OmieLiberacoes({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="space-y-1">
+      <div className="grid grid-cols-2 items-end gap-3 sm:flex sm:flex-wrap">
+        <div className="min-w-0 space-y-1">
           <Label htmlFor="omie-data">Dia do pagamento</Label>
           <Input
             id="omie-data"
             type="date"
-            className="w-40"
+            className="w-full px-2 sm:w-40 sm:px-3"
             value={data}
             onChange={(e) => {
               setData(e.target.value)
@@ -278,12 +322,12 @@ export function OmieLiberacoes({
             }}
           />
         </div>
-        <div className="space-y-1">
+        <div className="min-w-0 space-y-1">
           <Label htmlFor="omie-ate">Contas previstas até</Label>
           <Input
             id="omie-ate"
             type="date"
-            className="w-40"
+            className="w-full px-2 sm:w-40 sm:px-3"
             value={ate}
             onChange={(e) => setAte(e.target.value)}
           />
@@ -306,7 +350,7 @@ export function OmieLiberacoes({
             </NativeSelect>
           </div>
         )}
-        <Button variant="outline" onClick={sincronizar} disabled={sincronizando}>
+        <Button variant="outline" className="col-span-2" onClick={sincronizar} disabled={sincronizando}>
           {sincronizando ? (
             <Loader2 className="h-4 w-4 mr-2 animate-spin" />
           ) : (
@@ -357,7 +401,54 @@ export function OmieLiberacoes({
               </Button>
             </CardHeader>
             <CardContent>
-              <div className="overflow-x-auto">
+              {/* Celular e tablet: a tabela não cabe e esconderia o valor e o botão */}
+              <div className="lg:hidden">
+                {contas.length === 0 ? (
+                  <p className="py-8 text-center text-sm text-muted-foreground">
+                    Nenhuma conta aguardando liberação até {formatDate(ate)}
+                  </p>
+                ) : (
+                  <>
+                    <label className="flex items-center gap-3 border-b pb-3 text-sm text-muted-foreground">
+                      <Checkbox checked={todasMarcadas} onCheckedChange={alternarTodas} />
+                      Selecionar todas
+                    </label>
+                    <ul className="divide-y text-sm">
+                      {contas.map((c) => (
+                        <li key={c.id} className="flex gap-3 py-4">
+                          <Checkbox
+                            className="mt-0.5 shrink-0"
+                            aria-label={`Selecionar ${c.fornecedor_nome ?? "conta"}`}
+                            checked={selecionadas.has(c.id)}
+                            onCheckedChange={() => alternar(c.id)}
+                          />
+                          <div className="min-w-0 flex-1 space-y-2">
+                            <div className="break-words">
+                              {descricaoConta(c)}
+                              {avisoInvalidada(c)}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                              <span>Vence {formatDate(c.data_vencimento)}</span>
+                              {c.data_vencimento < hoje() && <Badge variant="destructive">Vencida</Badge>}
+                              {c.data_previsao !== c.data_vencimento && (
+                                <span>Previsão {formatDate(c.data_previsao)}</span>
+                              )}
+                            </div>
+                            {(c.forma_pagamento || c.dados_pagamento) && <div className="text-xs">{destino(c)}</div>}
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="text-base font-semibold text-red-600 whitespace-nowrap">
+                                {formatCurrency(c.valor_a_pagar)}
+                              </span>
+                              {botaoLiberar(c)}
+                            </div>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </div>
+              <div className="hidden overflow-x-auto lg:block">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b text-muted-foreground text-left">
@@ -366,9 +457,7 @@ export function OmieLiberacoes({
                           aria-label="Selecionar todas"
                           checked={todasMarcadas}
                           disabled={contas.length === 0}
-                          onCheckedChange={() =>
-                            setSelecionadas(todasMarcadas ? new Set() : new Set(contas.map((c) => c.id)))
-                          }
+                          onCheckedChange={alternarTodas}
                         />
                       </th>
                       <th className="pb-2 pr-4 font-medium">Fornecedor</th>
@@ -398,16 +487,7 @@ export function OmieLiberacoes({
                           </td>
                           <td className="py-3 pr-4">
                             {descricaoConta(c)}
-                            {c.liberacao_invalidada && (
-                              <p className="mt-1 flex items-start gap-1 text-xs text-amber-700">
-                                <AlertTriangle className="h-3 w-3 mt-0.5 shrink-0" />
-                                <span>
-                                  Já tinha sido liberada por {c.liberacao_invalidada.liberado_por_nome} (
-                                  {formatCurrency(c.liberacao_invalidada.valor)}), mas o valor, o fornecedor ou
-                                  os dados de pagamento mudaram no Omie. Confira e libere de novo.
-                                </span>
-                              </p>
-                            )}
+                            {avisoInvalidada(c)}
                           </td>
                           <td className="py-3 pr-4">
                             {formatDate(c.data_vencimento)}
@@ -423,16 +503,7 @@ export function OmieLiberacoes({
                             {formatCurrency(c.valor_a_pagar)}
                           </td>
                           <td className="py-2 text-right">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              aria-label={`Liberar ${c.fornecedor_nome ?? "conta"}, ${formatCurrency(c.valor_a_pagar)}`}
-                              onClick={() => abrirConfirmacao([c])}
-                              disabled={carregando}
-                            >
-                              <CheckCircle2 className="h-3 w-3 mr-1" />
-                              Liberar
-                            </Button>
+                            {botaoLiberar(c)}
                           </td>
                         </tr>
                       ))
@@ -451,7 +522,46 @@ export function OmieLiberacoes({
               </CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="overflow-x-auto">
+              <div className="lg:hidden">
+                {liberadas.length === 0 ? (
+                  <p className="py-8 text-center text-sm text-muted-foreground">
+                    Nenhum pagamento liberado para este dia
+                  </p>
+                ) : (
+                  <ul className="divide-y text-sm">
+                    {liberadas.map((l) => (
+                      <li key={l.id} className="space-y-2 py-4 first:pt-0">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0 break-words">{descricaoConta(l.conta)}</div>
+                          <Badge className="shrink-0" variant={l.conta.aberta ? "outline" : "secondary"}>
+                            {l.conta.status_omie}
+                          </Badge>
+                        </div>
+                        <div className="text-xs text-muted-foreground">
+                          <div>
+                            Pagar em {formatDate(l.data_pagamento)}
+                            {l.conta.aberta && l.data_pagamento < hoje() && (
+                              <span className="text-destructive"> · Ainda não baixada no Omie</span>
+                            )}
+                          </div>
+                          <div>
+                            Liberado por {l.liberado_por_nome}, {dataHora(l.liberado_em)}
+                          </div>
+                          {l.observacao && <div className="break-words">{l.observacao}</div>}
+                        </div>
+                        {(l.conta.forma_pagamento || l.conta.dados_pagamento) && (
+                          <div className="text-xs">{destino(l.conta)}</div>
+                        )}
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-base font-semibold whitespace-nowrap">{formatCurrency(l.valor)}</span>
+                          {botaoDesfazer(l)}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <div className="hidden overflow-x-auto lg:block">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b text-muted-foreground text-left">
@@ -498,21 +608,7 @@ export function OmieLiberacoes({
                             {formatCurrency(l.valor)}
                           </td>
                           <td className="py-3 text-right">
-                            {l.conta.aberta && (
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => desfazer(l)}
-                                disabled={desfazendo === l.id}
-                              >
-                                {desfazendo === l.id ? (
-                                  <Loader2 className="h-3 w-3 mr-1 animate-spin" />
-                                ) : (
-                                  <Undo2 className="h-3 w-3 mr-1" />
-                                )}
-                                Desfazer
-                              </Button>
-                            )}
+                            {botaoDesfazer(l)}
                           </td>
                         </tr>
                       ))
